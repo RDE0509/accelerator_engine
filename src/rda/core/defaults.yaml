@@ -1,0 +1,111 @@
+# Tunable values for the Real Estate Data Accelerator.
+# Every threshold, limit and weight lives here, never in code (CLAUDE.md working rule 5).
+# Items marked [Proposed default] are not yet confirmed by the product owner.
+# Override any value with a YAML file pointed to by RDA_TUNABLES_FILE (deep-merged).
+
+performance:                       # [Proposed default]
+  reference_rows: 500000
+  reference_columns: 40
+  target_seconds_ingest_profile_validate: 300
+  target_peak_memory_mb: 4096
+
+limits:                            # [Proposed default]
+  max_csv_mb: 200
+  max_excel_mb: 50
+  allowed_extensions: [csv, xlsx]
+
+concurrency:                       # [Proposed default]
+  active_runs_per_dataset: 1
+  active_runs_total: 2
+
+publish_gate:                      # [Proposed default]
+  min_quality_score: 60
+  max_quarantine_pct: 20
+
+retries:                           # [Proposed default]
+  wait_seconds: [60, 300, 900]     # 3 retries: 1, 5, 15 minutes. Transient errors only.
+
+approval:                          # [Proposed default]
+  reminder_after_hours: 24
+  timeout_hours: 72
+  poke_interval_seconds: 300
+  # When the profile of a new increment matches the last approved run exactly (same columns,
+  # same PII candidates, same template and rule set version), the human approvals of that run are
+  # carried forward and recorded as such. Any difference => the run waits for a person. Never auto-approves.
+  carry_forward_when_unchanged: true
+
+retention_days:                    # [Proposed default]
+  raw: 90
+  staging: 30
+  quarantine: 90
+  reports: 365
+  audit: 365
+
+quality_score_weights:             # [Proposed default] must sum to 100
+  completeness: 30
+  validity: 30
+  uniqueness: 20
+  consistency: 20
+
+fuzzy_duplicates:                  # [Proposed default]
+  similarity_threshold: 90
+  max_comparisons_per_block: 5000
+  max_pairs_reported: 200
+
+mapping:
+  confirm_below_confidence: 0.8    # [Proposed default]
+  fuzzy_threshold: 85
+  confidence:
+    configured: 1.0
+    exact: 1.0
+    synonym: 0.95
+    fuzzy_factor: 0.9               # confidence = rapidfuzz score / 100 * factor
+    value_pattern: 0.6
+  value_pattern_min_match: 0.9
+  # Source metadata columns are never auto-mapped by name similarity or value pattern (a person may still map
+  # them explicitly). The watermark column of a database source is always treated this way.
+  never_auto_map: ['^_', '^(updated|created|modified|inserted|loaded|deleted|changed|etl|load|sync)_?(at|on|date|time|ts|timestamp|by)?$', '^(row_?(id|num|number)|record_?version|version)$']
+
+recognition:
+  threshold: 0.45
+  name_weight: 0.6
+  pattern_weight: 0.4
+
+pii:
+  candidate_threshold: 0.5
+  name_confidence: 0.8
+  value_sample_size: 2000
+  min_value_match_rate: 0.6
+  sample_mask_keep_last: 2
+
+profile:
+  top_n: 10
+  sample_rows_for_patterns: 20000
+  key_candidate_max_columns: 3
+
+validation:
+  sample_failures_per_rule: 20
+
+outliers:
+  mad_threshold: 3.5               # modified z-score
+
+units:
+  canonical_area_unit: sqm
+  sqft_per_sqm: 10.7639104167
+  # Value-magnitude fallback when nothing else tells the unit: median above this => sqft
+  sqft_magnitude_median_threshold: 400
+
+standards:
+  date_order_for_ambiguous: DMY    # DMY or MDY for slash/dash dates where both parts <= 12
+  default_currency: null           # null = must come from data or dataset config
+  default_country: null
+
+ingest:
+  null_tokens: ["", "N/A", "NA", "n/a", "-", "--", "null", "NULL", "None", "none", "#N/A"]
+  header_scan_rows: 30
+  csv_sniff_bytes: 65536
+  db_batch_rows: 50000
+
+notifications:
+  link_base_api: "http://localhost:8000"
+  link_base_airflow: "http://localhost:8080"

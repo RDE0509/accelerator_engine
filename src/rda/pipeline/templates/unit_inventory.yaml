@@ -1,0 +1,242 @@
+# Unit inventory: one row per unit (flat, shop or office) inside a property.
+# Reference template (Phase 0). Column names follow the Property & Asset Register blueprint
+# (property_unit_details): carpet area = net_area, built-up area = gross_area, area_unit_code = area_unit.
+# Business key [Proposed]: property_id + unit_id.
+
+name: unit_inventory
+version: "1.0.0"
+title: Unit inventory
+description: >
+  What space exists: every unit in a property with its type, floor, rooms, net and gross area, status and price.
+  Areas are stored in the canonical unit (square metres by default) with gross and net area kept separately.
+business_key: [property_id, unit_id]
+
+fields:
+  - name: property_id
+    type: string
+    required: true
+    description: Identifier of the property (building or project) the unit belongs to.
+    pattern: '^[A-Za-z]{1,4}[-_]?\d{1,6}$'
+    glossary_term: Property
+    max_length: 50
+
+  - name: unit_id
+    type: string
+    required: true
+    description: Identifier of the unit within its property (flat, shop or office number).
+    pattern: '^[A-Za-z]{0,3}[-_ ]?\d{1,5}[A-Za-z]?$'
+    synonyms: [unit name]
+    glossary_term: Unit
+    max_length: 50
+
+  - name: building_id
+    type: string
+    description: Building or tower inside the property, when the property has several.
+    synonyms: [building, tower, block, building code, tower name, wing]
+    max_length: 50
+
+  - name: unit_type
+    type: string
+    description: Kind of unit (studio, apartment, 2br, office, retail...).
+    synonyms: [unit type, type, configuration, bhk, typology, layout, unit config, unit category, category]
+    allowed_values: unit_type
+
+  - name: floor_number
+    type: integer
+    description: Floor the unit is on (0 = ground, negative = basement).
+    synonyms: [floor, level, floor no, floor number, storey, story, flr]
+    bands:
+      - {min: -5, max: 200}
+
+  - name: bedrooms
+    type: integer
+    description: Number of bedrooms.
+    synonyms: [beds, bedrooms, br, bed, no of bedrooms, number of bedrooms, bedroom count, rooms]
+    bands:
+      - {min: 0, max: 10}
+
+  - name: bathrooms
+    type: decimal
+    description: Number of bathrooms (half baths allowed).
+    synonyms: [baths, bathrooms, ba, bath, no of bathrooms, bathroom count, toilets, washrooms]
+    bands:
+      - {min: 0, max: 10}
+
+  - name: net_area
+    type: area
+    unit_field: area_unit
+    area_definition: net
+    description: Net (carpet / usable) floor area of the unit, excluding walls. Canonical unit after conversion.
+    synonyms: [carpet area, net area, usable area, nia]
+    glossary_term: Net area
+    bands:
+      - {min: 10, max: 5000}
+      - {when: {bedrooms: 0}, min: 12, max: 120}
+      - {when: {bedrooms: 1}, min: 25, max: 160}
+      - {when: {bedrooms: 2}, min: 37, max: 232}
+      - {when: {bedrooms: 3}, min: 55, max: 350}
+
+  - name: gross_area
+    type: area
+    unit_field: area_unit
+    area_definition: gross
+    description: Gross (built-up) floor area including walls. Canonical unit after conversion.
+    synonyms: [built up area, gross area, super area, total area]
+    glossary_term: Gross area
+    bands:
+      - {min: 10, max: 6000}
+
+  - name: area_unit
+    type: string
+    description: Unit of the area values in this row (sqm or sqft). After conversion always the canonical unit.
+    allowed_values: area_unit
+
+  - name: parking_spaces
+    type: integer
+    description: Number of parking spaces attached to the unit.
+    synonyms: [parking, car parks, parking slots, parking spaces, car park, parking bays]
+    bands:
+      - {min: 0, max: 10}
+
+  - name: occupancy_status
+    type: string
+    description: Whether the unit is available, occupied, reserved, sold and so on.
+    synonyms: [status, unit status, occupancy, availability, occupancy status, availability status]
+    allowed_values: unit_status
+    glossary_term: Occupancy status
+
+  - name: list_price
+    type: money
+    currency_field: currency
+    description: Asking or list price of the unit in the row's currency.
+    synonyms: [price, asking price, list price, sale price, base price, unit price, value, listed price]
+    outlier_test: mad
+
+  - name: currency
+    type: currency_code
+    description: ISO 4217 currency of list_price.
+
+  - name: source_system
+    type: string
+    description: System that supplied the record.
+
+  - name: source_record_id
+    type: string
+    description: Original identifier of the record in the source system.
+
+derived:
+  - name: price_per_area
+    expr: "list_price / gross_area"
+    description: List price per canonical area unit (gross).
+  - name: net_to_gross
+    expr: "net_area / gross_area"
+    description: Net-to-gross area ratio (efficiency); above 1 means net is larger than gross.
+
+rules:
+  - id: UI_UNIT_UNIQUE
+    name: Unit id unique within a property
+    check: unique
+    columns: [property_id, unit_id]
+    action: block
+    message: "Unit {unit_id} appears more than once for property {property_id} in this file."
+
+  - id: UI_KEYS_REQUIRED
+    name: Property and unit id present
+    check: required
+    columns: [property_id, unit_id]
+    action: quarantine
+    message: "Property id or unit id is missing, so the unit cannot be identified."
+
+  - id: UI_NET_LE_GROSS
+    name: Net area not larger than gross area
+    check: cross_field
+    columns: [net_area, gross_area]
+    params: {op: "<="}
+    action: flag
+    message: "Net area is larger than gross area under the configured area definition."
+
+  - id: UI_AREA_ONE_UNIT
+    name: One measurement unit per area field
+    check: in_set
+    columns: [area_unit]
+    params: {values: [sqm]}
+    action: convert
+    convert: {function: area_to_canonical, fields: [net_area, gross_area]}
+    message: "Area given in another unit was converted to the canonical unit."
+
+  - id: UI_STATUS_APPROVED
+    name: Occupancy status uses approved values
+    check: in_set
+    columns: [occupancy_status]
+    params: {vocab: unit_status}
+    action: warn
+    message: "Occupancy status '{occupancy_status}' is not in the approved list."
+
+  - id: UI_TYPE_APPROVED
+    name: Unit type uses approved values
+    check: in_set
+    columns: [unit_type]
+    params: {vocab: unit_type}
+    action: warn
+    message: "Unit type '{unit_type}' is not in the approved list."
+
+  - id: UI_PRICE_POSITIVE
+    name: List price above zero
+    check: range
+    columns: [list_price]
+    params: {min: 0, min_inclusive: false}
+    action: flag
+    message: "List price is zero or negative."
+
+  - id: UI_CURRENCY_ISO
+    name: Currency is an ISO 4217 code
+    check: in_set
+    columns: [currency]
+    params: {vocab: iso4217}
+    action: quarantine
+    message: "Currency is not a valid ISO 4217 code."
+
+  - id: UI_FLOOR_RANGE
+    name: Floor number plausible
+    check: range
+    columns: [floor_number]
+    params: {min: -5, max: 200}
+    action: flag
+    message: "Floor number {floor_number} is outside the plausible range -5 to 200."
+
+  - id: UI_KEY_NOT_PUBLISHED
+    name: Unit not already published
+    check: exists_in_target
+    columns: [property_id, unit_id]
+    params: {expect: absent}
+    action: warn
+    message: "Unit {unit_id} of property {property_id} was already published by an earlier run."
+
+glossary:
+  - term: Property
+    definition: A managed real estate asset (a building, project or site) identified by property_id.
+    fields: [property_id]
+  - term: Unit
+    definition: A single space inside a property that can be sold or let (flat, shop, office).
+    fields: [unit_id, unit_type]
+  - term: Net area
+    definition: Usable floor area excluding walls (carpet area; IPMS-style net internal area).
+    fields: [net_area]
+  - term: Gross area
+    definition: Floor area including walls (built-up area; IPMS-style gross internal area).
+    fields: [gross_area]
+  - term: Occupancy status
+    definition: The current use of a unit, from the approved unit_status list.
+    fields: [occupancy_status]
+
+pii_defaults:
+  person_name: mask
+  email: tokenise
+  phone: mask
+  national_id: tokenise
+  tax_id: tokenise
+  passport: tokenise
+  bank_account: tokenise
+  payment_card: drop
+  address: drop
+  date_of_birth: drop

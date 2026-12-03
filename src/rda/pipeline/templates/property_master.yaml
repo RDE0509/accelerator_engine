@@ -1,0 +1,233 @@
+# Property master: one row per property (plot, building or project).
+# Columns follow the Property & Asset Register blueprint (property_master + primary property_address +
+# headline building_details). Business key [Proposed]: property_id.
+
+name: property_master
+version: "1.0.0"
+title: Property master
+description: >
+  What the property is and where it is: identity, type, status, primary address with ISO country code and
+  coordinates, and headline gross and net areas in the canonical unit.
+business_key: [property_id]
+
+fields:
+  - name: property_id
+    type: string
+    required: true
+    description: Unique identifier of the property.
+    pattern: '^[A-Za-z]{1,4}[-_]?\d{1,6}$'
+    glossary_term: Property
+  - name: property_code
+    type: string
+    description: Short business code of the property.
+    synonyms: [code, short code, asset code]
+  - name: property_name
+    type: string
+    required: true
+    description: Name of the property.
+    synonyms: [property name, name, building name, project name, asset name, development name, development]
+    fuzzy_dedupe: {blocking: [city], prefix_len: 2}
+  - name: parent_property_id
+    type: string
+    description: Parent asset when assets are grouped (portfolio or project).
+    synonyms: [parent property id, parent id, parent asset, portfolio id, parent property]
+  - name: asset_level
+    type: string
+    description: Level in the hierarchy (portfolio, property, building, unit, land).
+    synonyms: [asset level, level, hierarchy level]
+    allowed_values: asset_level
+  - name: property_type
+    type: string
+    description: Main type of the property.
+    synonyms: [property type, type, asset type, asset class, category, segment]
+    allowed_values: property_type
+  - name: property_subtype
+    type: string
+    description: Sub-type of the property.
+    synonyms: [property subtype, subtype, sub type, sub category]
+  - name: primary_use
+    type: string
+    description: Primary use of the property.
+    synonyms: [primary use, use, usage, land use]
+  - name: property_status
+    type: string
+    description: Lifecycle status of the property.
+    synonyms: [property status, status, asset status, lifecycle status]
+    allowed_values: property_status
+  - name: acquisition_date
+    type: date
+    description: Date the property was acquired.
+    synonyms: [acquisition date, acquired on, purchase date, acquired, date acquired]
+  - name: address_line_1
+    type: string
+    description: First line of the property's primary address (property addresses are not personal data).
+    synonyms: [address line 1, address, address1, street, street address, property address, site address]
+  - name: address_line_2
+    type: string
+    description: Second line of the primary address.
+    synonyms: [address line 2, address2]
+  - name: locality
+    type: string
+    synonyms: [locality, area, neighbourhood, neighborhood, community, suburb]
+  - name: city
+    type: string
+    synonyms: [city, town, municipality]
+  - name: state_province
+    type: string
+    synonyms: [state, province, state province, region, emirate, county]
+  - name: postal_code
+    type: string
+    synonyms: [postal code, postcode, post code, zip, zip code, pin code, pincode]
+  - name: country_code
+    type: country_code
+    description: ISO 3166-1 alpha-2 country code.
+    synonyms: [country, country code, nation, iso country]
+  - name: latitude
+    type: decimal
+    synonyms: [latitude, lat]
+    bands: [{min: -90, max: 90}]
+  - name: longitude
+    type: decimal
+    synonyms: [longitude, lon, lng, long]
+    bands: [{min: -180, max: 180}]
+  - name: gross_area
+    type: area
+    unit_field: area_unit
+    area_definition: gross
+    description: Gross floor area of the property.
+    synonyms: [gross area, gross floor area, gfa, built up area, total area]
+    bands: [{min: 10, max: 2000000}]
+  - name: net_area
+    type: area
+    unit_field: area_unit
+    area_definition: net
+    description: Net lettable or usable area of the property.
+    synonyms: [net area, nla, net lettable area, carpet area]
+    bands: [{min: 10, max: 2000000}]
+  - name: area_unit
+    type: string
+    allowed_values: area_unit
+  - name: number_of_floors
+    type: integer
+    synonyms: [number of floors, floors, no of floors, storeys, floor count]
+    bands: [{min: 1, max: 200}]
+  - name: construction_year
+    type: integer
+    synonyms: [construction year, year built, built year, completion year, year of construction]
+    bands: [{min: 1800, max: 2100}]
+  - name: external_property_ref
+    type: string
+    synonyms: [external ref, external property ref, external reference, legacy id, crm id]
+  - name: source_system
+    type: string
+  - name: source_record_id
+    type: string
+
+derived:
+  - name: net_to_gross
+    expr: "net_area / gross_area"
+    description: Net-to-gross area ratio.
+
+rules:
+  - id: PM_ID_UNIQUE
+    name: Property id unique
+    check: unique
+    columns: [property_id]
+    action: block
+    message: "Property id {property_id} appears more than once in this file."
+  - id: PM_REQUIRED
+    name: Property id and name present
+    check: required
+    columns: [property_id, property_name]
+    action: quarantine
+    message: "Property id or property name is missing."
+  - id: PM_TYPE_APPROVED
+    name: Property type uses approved values
+    check: in_set
+    columns: [property_type]
+    params: {vocab: property_type}
+    action: warn
+    message: "Property type '{property_type}' is not in the approved list."
+  - id: PM_STATUS_APPROVED
+    name: Property status uses approved values
+    check: in_set
+    columns: [property_status]
+    params: {vocab: property_status}
+    action: warn
+    message: "Property status '{property_status}' is not in the approved list."
+  - id: PM_COUNTRY_ISO
+    name: Country is an ISO 3166 alpha-2 code
+    check: in_set
+    columns: [country_code]
+    params: {vocab: iso3166}
+    action: quarantine
+    message: "Country is not a valid ISO 3166 alpha-2 code."
+  - id: PM_LAT_RANGE
+    name: Latitude in range
+    check: range
+    columns: [latitude]
+    params: {min: -90, max: 90}
+    action: flag
+    message: "Latitude is outside -90 to 90."
+  - id: PM_LON_RANGE
+    name: Longitude in range
+    check: range
+    columns: [longitude]
+    params: {min: -180, max: 180}
+    action: flag
+    message: "Longitude is outside -180 to 180."
+  - id: PM_NET_LE_GROSS
+    name: Net area not larger than gross area
+    check: cross_field
+    columns: [net_area, gross_area]
+    params: {op: "<="}
+    action: flag
+    message: "Net area is larger than gross area under the configured area definition."
+  - id: PM_AREA_ONE_UNIT
+    name: One measurement unit per area field
+    check: in_set
+    columns: [area_unit]
+    params: {values: [sqm]}
+    action: convert
+    convert: {function: area_to_canonical, fields: [gross_area, net_area]}
+    message: "Area given in another unit was converted to the canonical unit."
+  - id: PM_YEAR_RANGE
+    name: Construction year plausible
+    check: range
+    columns: [construction_year]
+    params: {min: 1800, max: 2100}
+    action: flag
+    message: "Construction year {construction_year} is not plausible."
+  - id: PM_KEY_NOT_PUBLISHED
+    name: Property not already published
+    check: exists_in_target
+    columns: [property_id]
+    params: {expect: absent}
+    action: warn
+    message: "Property {property_id} was already published by an earlier run."
+
+glossary:
+  - term: Property
+    definition: A managed real estate asset (plot, building or project) identified by property_id.
+    fields: [property_id, property_name]
+  - term: Asset level
+    definition: Position in the hierarchy Portfolio > Property > Building > Unit.
+    fields: [asset_level, parent_property_id]
+  - term: Gross area
+    definition: Floor area including walls, in the canonical unit.
+    fields: [gross_area]
+  - term: Net area
+    definition: Usable or lettable area excluding walls, in the canonical unit.
+    fields: [net_area]
+
+pii_defaults:
+  person_name: mask
+  email: tokenise
+  phone: mask
+  national_id: tokenise
+  tax_id: tokenise
+  passport: tokenise
+  bank_account: tokenise
+  payment_card: drop
+  address: drop
+  date_of_birth: drop

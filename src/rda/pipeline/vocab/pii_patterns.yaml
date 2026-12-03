@@ -1,0 +1,77 @@
+# PII candidate detection: field-name dictionary + value patterns + checksums where they exist.
+# Confidence = max(name evidence, value evidence). Findings are candidates only: a Privacy reviewer confirms.
+# Patterns are generic/global; tune per market. Never put real personal data in examples.
+
+classes:
+  email:
+    name_keywords: [email, e mail, mail, email address]
+    exclude_keywords: []
+    value_patterns: ['^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$']
+    default_method: tokenise
+  phone:
+    name_keywords: [phone, mobile, cell, telephone, tel, contact no, contact number, whatsapp, msisdn]
+    exclude_keywords: [phone type]
+    value_patterns: ['^\+?[\d\s().\-]{8,20}$']
+    value_requires_name: true   # long digit strings are too generic to flag by value alone
+    default_method: mask
+  national_id:
+    name_keywords: [national id, nid, ssn, social security, aadhaar, aadhar, emirates id, eid, id number,
+                    id no, identity number, identity no, nric, citizen id, personal id, nin, nino]
+    exclude_keywords: [property, unit, booking, lease, tenant id, buyer id, building, listing, transaction]
+    value_patterns:
+      - '^\d{3}-\d{2}-\d{4}$'                         # US SSN layout
+      - '^[A-CEGHJ-PR-TW-Z]{2}\d{6}[A-D]$'             # UK NINO layout
+      - '^\d{4}\s?\d{4}\s?\d{4}$'                      # 12-digit national ID layout
+      - '^784-?\d{4}-?\d{7}-?\d$'                      # UAE Emirates ID layout
+      - '^[STFGM]\d{7}[A-Z]$'                          # Singapore NRIC layout
+    default_method: tokenise
+  tax_id:
+    name_keywords: [tax id, tin, pan, pan no, pan number, vat no, vat number, tax number, tax reference, gstin]
+    exclude_keywords: []
+    value_patterns:
+      - '^[A-Z]{5}\d{4}[A-Z]$'                         # PAN layout
+      - '^\d{2}-\d{7}$'                                # EIN layout
+    default_method: tokenise
+  passport:
+    name_keywords: [passport, passport no, passport number, travel document]
+    exclude_keywords: []
+    value_patterns: ['^[A-Z]{1,2}\d{6,8}$']
+    value_requires_name: true
+    default_method: tokenise
+  bank_account:
+    name_keywords: [iban, bank account, account no, account number, acct no, bank acc, swift, routing]
+    exclude_keywords: [account manager, account type]
+    value_patterns: ['^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$']
+    checksum: iban_mod97
+    default_method: tokenise
+  payment_card:
+    name_keywords: [card number, card no, credit card, debit card, pan card number, cc number]
+    exclude_keywords: []
+    value_patterns: ['^\d{4}[\s\-]?\d{4}[\s\-]?\d{4}[\s\-]?\d{1,7}$']
+    checksum: luhn
+    default_method: drop
+  person_name:
+    name_keywords: [tenant name, buyer name, customer name, client name, owner name, purchaser, occupant,
+                    contact name, full name, first name, last name, surname, given name, applicant, guarantor,
+                    tenant, buyer, lessee, co buyer, joint owner, person name]
+    exclude_keywords: [property name, building name, project name, agent, broker, company, organisation,
+                       organization, developer, tower, file name, user name, unit name, feature name, tenant id,
+                       buyer id, tenant type, buyer type, tenant count, tenant code, buyer code, customer code,
+                       customer id, client id, tenant no, tenant number, tenant ref, customer no, customer ref,
+                       tenant mix, tenant category]
+    value_patterns: ['^[A-Z][a-z]+(?:[ \-''][A-Z][a-z]+){1,3}\.?$']
+    value_requires_name: true
+    default_method: mask
+  address:
+    name_keywords: [home address, residential address, mailing address, correspondence address, buyer address,
+                    tenant address, permanent address, postal address, contact address, customer address]
+    exclude_keywords: [property address, site address, building address, ip address, email address,
+                       address line, address type]
+    value_patterns: ['^\d+[A-Za-z]?\s+[A-Za-z0-9 .,''\-]+(Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|Dr|Way|Close|Court|Blvd|Boulevard)\b.*$']
+    value_requires_name: true
+    default_method: drop
+  date_of_birth:
+    name_keywords: [date of birth, dob, birth date, birthdate]
+    exclude_keywords: []
+    value_patterns: []
+    default_method: drop

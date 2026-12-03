@@ -1,0 +1,201 @@
+# Rent roll: one unit's position on a reporting date (Rental Portfolio & Rent Roll Feed, "Rent Roll Export").
+# Rents are contracted, not collected. Business key [Proposed]: property_id + unit_id + lease_start.
+
+name: rent_roll
+version: "1.0.0"
+title: Rent roll
+description: >
+  The position of each unit on a reporting date: status, tenant, lease dates and the contracted rent that
+  applies on that date.
+business_key: [property_id, unit_id, lease_start]
+
+fields:
+  - name: property_id
+    type: string
+    required: true
+    pattern: '^[A-Za-z]{1,4}[-_]?\d{1,6}$'
+    glossary_term: Property
+  - name: unit_id
+    type: string
+    required: true
+    pattern: '^[A-Za-z]{0,3}[-_ ]?\d{1,5}[A-Za-z]?$'
+  - name: lease_id
+    type: string
+    description: Identifier of the lease agreement.
+    synonyms: [lease id, lease no, lease number, lease ref, contract id, contract no, agreement no, tenancy id]
+  - name: tenant_id
+    type: string
+    description: Identifier of the tenant record (not personal data by itself).
+    synonyms: [tenant id, tenant code, tenant no, lessee id, customer id]
+  - name: tenant_name
+    type: string
+    description: Name of the tenant.
+    synonyms: [tenant name, tenant, lessee, occupant, lessee name, occupant name]
+    pii: {class: person_name, method: mask, keep_last: 2}
+    fuzzy_dedupe: {blocking: [], prefix_len: 2}
+  - name: tenant_email
+    type: email
+    synonyms: [tenant email, email, email address, lessee email, contact email]
+    pii: {class: email, method: tokenise}
+  - name: tenant_phone
+    type: phone
+    synonyms: [tenant phone, phone, mobile, contact number, telephone, tenant mobile]
+    pii: {class: phone, method: mask, keep_last: 4}
+  - name: unit_status
+    type: string
+    description: Occupancy position of the unit on the reporting date.
+    synonyms: [status, unit status, occupancy, occupancy status, lease status]
+    allowed_values: lease_status
+    glossary_term: Occupancy
+  - name: lease_start
+    type: date
+    required: true
+    description: First day of the lease.
+    synonyms: [lease start, lease start date, start date, commencement date, start, from date, lease from]
+    glossary_term: Lease term
+  - name: lease_end
+    type: date
+    description: Last day of the lease.
+    synonyms: [lease end, lease end date, end date, expiry date, expiry, to date, lease to, lease expiry]
+    glossary_term: Lease term
+  - name: contracted_rent
+    type: money
+    currency_field: currency
+    description: Contracted rent applicable on the reporting date.
+    synonyms: [rent, contracted rent, current rent, monthly rent, base rent, passing rent, rent amount,
+               annual rent, rental]
+    outlier_test: mad
+    glossary_term: Contracted rent
+  - name: rent_frequency
+    type: string
+    synonyms: [rent frequency, frequency, billing frequency, payment frequency, rent period]
+    allowed_values: rent_frequency
+  - name: currency
+    type: currency_code
+  - name: deposit_amount
+    type: money
+    currency_field: currency
+    synonyms: [deposit, security deposit, deposit amount]
+  - name: net_area
+    type: area
+    unit_field: area_unit
+    area_definition: net
+    synonyms: [net area, carpet area, area, leased area, lettable area]
+    bands: [{min: 5, max: 20000}]
+  - name: area_unit
+    type: string
+    allowed_values: area_unit
+  - name: reporting_date
+    type: date
+    required: true
+    description: The date the rent roll position refers to.
+    synonyms: [reporting date, as of date, as at date, report date, snapshot date, position date, as of]
+  - name: source_system
+    type: string
+  - name: source_record_id
+    type: string
+
+derived:
+  - name: is_occupied
+    expr: "CASE WHEN unit_status = 'occupied' THEN 1.0 ELSE 0.0 END"
+    description: 1 when the unit is occupied; its mean is the occupancy rate.
+  - name: rent_per_area
+    expr: "contracted_rent / net_area"
+    description: Contracted rent per canonical area unit.
+
+rules:
+  - id: RR_KEY_UNIQUE
+    name: One row per unit and lease start
+    check: unique
+    columns: [property_id, unit_id, lease_start]
+    action: quarantine
+    message: "Unit {unit_id} of property {property_id} has more than one row for the same lease start."
+  - id: RR_REQUIRED
+    name: Keys and reporting date present
+    check: required
+    columns: [property_id, unit_id, lease_start, reporting_date]
+    action: quarantine
+    message: "Property id, unit id, lease start or reporting date is missing or not a valid date."
+  - id: RR_LEASE_ORDER
+    name: Lease end after start
+    check: date_order
+    columns: [lease_start, lease_end]
+    params: {allow_equal: false}
+    action: quarantine
+    message: "Lease end date is not after the lease start date."
+  - id: RR_RENT_POSITIVE
+    name: Rent above zero for occupied units
+    check: range
+    columns: [contracted_rent]
+    params: {min: 0, min_inclusive: false, required: true}
+    when: "unit_status = 'occupied'"
+    action: quarantine
+    message: "Occupied unit has a missing, zero or negative contracted rent."
+  - id: RR_STATUS_APPROVED
+    name: Status uses approved values
+    check: in_set
+    columns: [unit_status]
+    params: {vocab: lease_status}
+    action: warn
+    message: "Unit status '{unit_status}' is not in the approved list."
+  - id: RR_CURRENCY_ISO
+    name: Currency is an ISO 4217 code
+    check: in_set
+    columns: [currency]
+    params: {vocab: iso4217}
+    action: quarantine
+    message: "Currency is not a valid ISO 4217 code."
+  - id: RR_REPORTING_PERIOD
+    name: Reporting date inside the reporting period
+    check: period
+    columns: [reporting_date]
+    action: warn
+    message: "Reporting date is outside the configured reporting period."
+  - id: RR_AREA_ONE_UNIT
+    name: One measurement unit per area field
+    check: in_set
+    columns: [area_unit]
+    params: {values: [sqm]}
+    action: convert
+    convert: {function: area_to_canonical, fields: [net_area]}
+    message: "Area given in another unit was converted to the canonical unit."
+  - id: RR_OCCUPIED_HAS_TENANT
+    name: Occupied unit has a tenant
+    check: required
+    columns: [tenant_name]
+    when: "unit_status = 'occupied'"
+    action: flag
+    message: "Unit is occupied but no tenant name is given."
+  - id: RR_KEY_NOT_PUBLISHED
+    name: Lease row not already published
+    check: exists_in_target
+    columns: [property_id, unit_id, lease_start]
+    params: {expect: absent}
+    action: warn
+    message: "This unit and lease start were already published by an earlier run."
+
+glossary:
+  - term: Contracted rent
+    definition: Rent agreed in the lease that applies on the reporting date; not rent collected.
+    fields: [contracted_rent]
+  - term: Lease term
+    definition: The period between lease start and lease end.
+    fields: [lease_start, lease_end]
+  - term: Occupancy
+    definition: Whether a unit is occupied on the reporting date; occupancy rate = occupied / all units.
+    fields: [unit_status]
+  - term: Property
+    definition: A managed real estate asset identified by property_id.
+    fields: [property_id]
+
+pii_defaults:
+  person_name: mask
+  email: tokenise
+  phone: mask
+  national_id: tokenise
+  tax_id: tokenise
+  passport: tokenise
+  bank_account: tokenise
+  payment_card: drop
+  address: drop
+  date_of_birth: drop

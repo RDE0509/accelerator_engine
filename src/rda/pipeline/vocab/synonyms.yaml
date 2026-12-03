@@ -1,0 +1,17 @@
+# Shared synonyms, merged into every template field with the same name.
+# Matching is done on normalised text: lower case, non-alphanumerics collapsed to single spaces.
+# Tune these lists on client samples; recognition accuracy depends on them.
+
+fields:
+  property_id: [property id, prop id, property ref, property reference, property code, asset id, asset code,
+                project id, project code, building id, bldg id, property no, property number, pid, site id]
+  unit_id: [unit id, unit no, unit number, unit ref, unit reference, flat no, flat number, flat, apartment no,
+            apt no, apt number, apartment number, unit, unit code, shop no, office no, door no, suite]
+  currency: [currency, ccy, currency code, cur, curr]
+  area_unit: [area unit, unit of measure, uom, area uom, measurement unit, area unit code, area units, unit of area]
+  source_system: [source system, system, source, origin system]
+  source_record_id: [source record id, source id, record id, external id, original id]
+  net_area: [net area, carpet area, net internal area, nia, usable area, net sqft, net sqm, net lettable area,
+             nla, internal area, carpet]
+  gross_area: [gross area, built up area, builtup area, built-up area, gross internal area, gia, super area,
+               super built up area, gross floor area, gfa, total area, bua, sba, saleable area]

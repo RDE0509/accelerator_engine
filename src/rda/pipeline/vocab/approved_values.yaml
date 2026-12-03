@@ -1,0 +1,128 @@
+# Approved value lists with neutral defaults. Each list has canonical values and aliases
+# (variant -> canonical). Matching ignores case, surrounding spaces, and treats spaces/hyphens as underscores.
+# Per-client overrides go in the dataset config: approved_values_overrides: {list: {add: [...], replace: [...]}}
+
+unit_status:
+  values: [available, occupied, vacant, reserved, sold, leased, under_renovation, not_available, blocked]
+  aliases:
+    avail: available
+    free: available
+    open: available
+    occ: occupied
+    let: leased
+    rented: leased
+    tenanted: occupied
+    booked: reserved
+    on_hold: reserved
+    hold: reserved
+    renovation: under_renovation
+    under_refurbishment: under_renovation
+    na: not_available
+
+unit_type:
+  values: [studio, apartment, penthouse, duplex, townhouse, villa, office, retail, shop, warehouse, parking, other,
+           "1br", "2br", "3br", "4br", "5br"]
+  aliases:
+    apt: apartment
+    flat: apartment
+    1bhk: 1br
+    2bhk: 2br
+    3bhk: 3br
+    4bhk: 4br
+    5bhk: 5br
+    1_bed: 1br
+    2_bed: 2br
+    3_bed: 3br
+    4_bed: 4br
+    one_bedroom: 1br
+    two_bedroom: 2br
+    three_bedroom: 3br
+    store: shop
+    showroom: retail
+    car_park: parking
+
+property_type:
+  values: [residential, commercial, mixed_use, industrial, retail, office, hospitality, land, other]
+  aliases:
+    resi: residential
+    residence: residential
+    apartment_building: residential
+    comm: commercial
+    mixed: mixed_use
+    logistics: industrial
+    warehouse: industrial
+    hotel: hospitality
+    plot: land
+
+property_status:
+  values: [active, under_construction, planned, sold, disposed, inactive]
+  aliases:
+    operational: active
+    live: active
+    construction: under_construction
+    pipeline: planned
+    archived: inactive
+
+asset_level:
+  values: [portfolio, property, building, unit, land]
+  aliases:
+    plot: land
+    tower: building
+    block: building
+
+lease_status:
+  values: [occupied, vacant, notice_given, expired, holdover, terminated]
+  aliases:
+    let: occupied
+    leased: occupied
+    active: occupied
+    empty: vacant
+    available: vacant
+    notice: notice_given
+    ended: expired
+
+rent_frequency:
+  values: [monthly, quarterly, semi_annual, annual]
+  aliases:
+    per_month: monthly
+    pm: monthly
+    month: monthly
+    pa: annual
+    yearly: annual
+    per_annum: annual
+    year: annual
+
+booking_status:
+  values: [enquiry, reserved, booked, agreement_signed, sold, cancelled]
+  aliases:
+    hold: reserved
+    confirmed: booked
+    spa_signed: agreement_signed
+    signed: agreement_signed
+    registered: sold
+    completed: sold
+    canceled: cancelled
+    void: cancelled
+
+payment_plan:
+  values: [full_payment, construction_linked, time_linked, down_payment, post_handover, mortgage, other]
+  aliases:
+    cash: full_payment
+    full: full_payment
+    clp: construction_linked
+    tlp: time_linked
+    installments: time_linked
+    instalments: time_linked
+    dp: down_payment
+    php: post_handover
+    bank_loan: mortgage
+    loan: mortgage
+
+area_unit:
+  values: [sqm, sqft]
+  aliases:
+    sq_m: sqm
+    m2: sqm
+    sq_ft: sqft
+    sf: sqft
+    ft2: sqft

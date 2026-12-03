@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-type-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: pg
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.7"
+      - name: Install
+        run: uv sync --frozen --python 3.12 --group ui
+      - name: Lint
+        run: |
+          uv run ruff check src tests tools airflow ui
+          uv run ruff format --check src tests tools airflow ui
+      - name: Type check
+        run: uv run mypy
+      - name: Tests (unit, golden, end-to-end, PostgreSQL)
+        env:
+          RDA_TEST_PG_URL: postgresql+psycopg://postgres:pg@localhost:55432/postgres
+        run: uv run pytest -m "not slow" --cov=rda --cov-report=term-missing
+      - name: Dependency scan
+        run: uv run pip-audit --strict --progress-spinner off
+      - name: OpenAPI file is up to date
+        run: |
+          uv run python -m rda.cli openapi --out /tmp/openapi.json
+          diff -q /tmp/openapi.json docs/openapi.json
+
+  compose-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env && docker compose config --quiet

@@ -1,0 +1,181 @@
+# Bookings: one row per sale booking of a unit (the start of a Sales & Purchase Transaction).
+# Buyer fields are personal data. Business key [Proposed]: booking_id.
+
+name: bookings
+version: "1.0.0"
+title: Bookings
+description: >
+  Sale bookings of units: who booked which unit, when, at what price and on which payment plan.
+business_key: [booking_id]
+
+fields:
+  - name: booking_id
+    type: string
+    required: true
+    description: Unique identifier of the booking.
+    synonyms: [booking id, booking no, booking number, booking ref, booking reference, reservation id,
+               transaction number, deal id, sale id, application no]
+    pattern: '^[A-Za-z]{1,4}[-_]?\d{2,10}$'
+  - name: property_id
+    type: string
+    required: true
+    pattern: '^[A-Za-z]{1,4}[-_]?\d{1,6}$'
+  - name: unit_id
+    type: string
+    required: true
+    pattern: '^[A-Za-z]{0,3}[-_ ]?\d{1,5}[A-Za-z]?$'
+  - name: buyer_name
+    type: string
+    description: Name of the (primary) buyer.
+    synonyms: [buyer name, buyer, customer name, purchaser, purchaser name, client name, customer, applicant name]
+    pii: {class: person_name, method: mask, keep_last: 2}
+    fuzzy_dedupe: {blocking: [], prefix_len: 2}
+  - name: buyer_email
+    type: email
+    synonyms: [buyer email, email, customer email, email address, email id]
+    pii: {class: email, method: tokenise}
+  - name: buyer_phone
+    type: phone
+    synonyms: [buyer phone, phone, mobile, customer phone, contact number, mobile number, phone number]
+    pii: {class: phone, method: mask, keep_last: 4}
+  - name: buyer_id_number
+    type: string
+    description: National ID or passport number of the buyer.
+    synonyms: [buyer id number, id number, national id, passport no, passport number, id no, identity number,
+               emirates id, aadhaar, ssn]
+    pii: {class: national_id, method: tokenise}
+  - name: buyer_address
+    type: string
+    synonyms: [buyer address, customer address, correspondence address, mailing address, home address]
+    pii: {class: address, method: drop}
+  - name: booking_date
+    type: date
+    required: true
+    synonyms: [booking date, date of booking, booked on, reservation date, booking dt, date]
+  - name: booking_price
+    type: money
+    currency_field: currency
+    description: Agreed booking (sale) price.
+    synonyms: [booking price, price, sale price, agreed price, deal value, unit price, sale value,
+               total price, consideration]
+    outlier_test: mad
+  - name: currency
+    type: currency_code
+  - name: payment_plan
+    type: string
+    synonyms: [payment plan, plan, payment terms, payment scheme, finance plan]
+    allowed_values: payment_plan
+  - name: booking_status
+    type: string
+    synonyms: [booking status, status, deal status, sale status, transaction status]
+    allowed_values: booking_status
+  - name: agent_name
+    type: string
+    description: Sales agent or broker (business contact, not treated as personal data by default).
+    synonyms: [agent, agent name, broker, broker name, sales agent, sales person, salesperson, rm]
+  - name: source_system
+    type: string
+  - name: source_record_id
+    type: string
+
+rules:
+  - id: BK_ID_UNIQUE
+    name: Booking id unique
+    check: unique
+    columns: [booking_id]
+    action: quarantine
+    message: "Booking id {booking_id} appears more than once in this file."
+  - id: BK_REQUIRED
+    name: Booking keys present
+    check: required
+    columns: [booking_id, property_id, unit_id]
+    action: quarantine
+    message: "Booking id, property id or unit id is missing."
+  - id: BK_DATE_VALID
+    name: Booking date valid
+    check: required
+    columns: [booking_date]
+    action: quarantine
+    message: "Booking date is missing or is not a valid date."
+  - id: BK_DATE_IN_PERIOD
+    name: Booking date inside the reporting period
+    check: period
+    columns: [booking_date]
+    action: quarantine
+    message: "Booking date is outside the configured reporting period."
+  - id: BK_PRICE_POSITIVE
+    name: Booking price above zero
+    check: range
+    columns: [booking_price]
+    params: {min: 0, min_inclusive: false, required: true}
+    when: "booking_status <> 'cancelled'"
+    action: quarantine
+    message: "Booking price is missing, zero or negative."
+  - id: BK_STATUS_APPROVED
+    name: Booking status uses approved values
+    check: in_set
+    columns: [booking_status]
+    params: {vocab: booking_status}
+    action: warn
+    message: "Booking status '{booking_status}' is not in the approved list."
+  - id: BK_PLAN_APPROVED
+    name: Payment plan uses approved values
+    check: in_set
+    columns: [payment_plan]
+    params: {vocab: payment_plan}
+    action: warn
+    message: "Payment plan '{payment_plan}' is not in the approved list."
+  - id: BK_CURRENCY_ISO
+    name: Currency is an ISO 4217 code
+    check: in_set
+    columns: [currency]
+    params: {vocab: iso4217}
+    action: quarantine
+    message: "Currency is not a valid ISO 4217 code."
+  - id: BK_UNIT_SOLD_ONCE_IN_FILE
+    name: Unit not sold twice in this file
+    check: unique
+    columns: [property_id, unit_id]
+    when: "booking_status IN ('sold', 'booked', 'agreement_signed')"
+    action: quarantine
+    message: "Unit {unit_id} of property {property_id} is booked or sold more than once in this file."
+  - id: BK_UNIT_NOT_ALREADY_SOLD
+    name: Booking unit not already sold in an earlier load
+    check: exists_in_target
+    columns: [property_id, unit_id]
+    params:
+      expect: absent
+      target_filter: {booking_status: [sold, booked, agreement_signed]}
+    when: "booking_status IN ('sold', 'booked', 'agreement_signed')"
+    action: quarantine
+    message: "Unit {unit_id} of property {property_id} was already booked or sold in an earlier load."
+  - id: BK_KEY_NOT_PUBLISHED
+    name: Booking not already published
+    check: exists_in_target
+    columns: [booking_id]
+    params: {expect: absent}
+    action: warn
+    message: "Booking {booking_id} was already published by an earlier run."
+
+glossary:
+  - term: Booking
+    definition: A buyer's reservation or purchase of a unit at an agreed price.
+    fields: [booking_id, booking_date, booking_status]
+  - term: Payment plan
+    definition: How the booking price is paid (full payment, construction-linked, time-linked...).
+    fields: [payment_plan]
+  - term: Buyer
+    definition: The person who books the unit. Personal data; always protected in published data.
+    fields: [buyer_name, buyer_email, buyer_phone, buyer_id_number, buyer_address]
+
+pii_defaults:
+  person_name: mask
+  email: tokenise
+  phone: mask
+  national_id: tokenise
+  tax_id: tokenise
+  passport: tokenise
+  bank_account: tokenise
+  payment_card: drop
+  address: drop
+  date_of_birth: drop
