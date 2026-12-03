@@ -1,0 +1,286 @@
+# Real Estate Data Accelerator: local deployment. `make up` starts everything; every service has a health check.
+# Secrets come from .env (create it with `make env`); nothing secret is stored in this file.
+name: rda
+
+x-rda-env: &rda-env
+  RDA_ENV: prod
+  RDA_COMPANY: ${RDA_COMPANY:-demo}
+  RDA_APP_DB_URL: postgresql+psycopg://rda:${RDA_APP_DB_PASSWORD}@postgres-app:5432/rda_app
+  RDA_TARGET_DB_URL: postgresql+psycopg://rda_writer:${RDA_TARGET_WRITER_PASSWORD}@postgres-source:5432/rda_demo
+  RDA_TARGET_KIND: postgresql
+  RDA_STORAGE_BACKEND: s3
+  RDA_S3_ENDPOINT_URL: http://minio:9000
+  RDA_S3_ACCESS_KEY: ${MINIO_ROOT_USER}
+  RDA_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+  RDA_S3_SERVER_SIDE_ENCRYPTION: "true"
+  RDA_MALWARE_SCANNER: clamd
+  RDA_CLAMD_HOST: clamav
+  RDA_CLAMD_PORT: "3310"
+  RDA_ORCHESTRATOR: airflow
+  RDA_AIRFLOW_API_URL: http://airflow-webserver:8080/api/v1
+  RDA_AIRFLOW_USER: ${AIRFLOW_ADMIN_USER}
+  RDA_AIRFLOW_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
+  RDA_JWT_SECRET: ${RDA_JWT_SECRET}
+  RDA_TOKENISATION_KEY: ${RDA_TOKENISATION_KEY}
+  RDA_TOKENISATION_KEY_ID: ${RDA_TOKENISATION_KEY_ID}
+  RDA_CONNECTION_STORE: file
+  RDA_CONNECTION_STORE_FILE: /secrets/connections.enc
+  RDA_CONNECTION_STORE_KEY: ${RDA_CONNECTION_STORE_KEY}
+  RDA_WORK_DIR: /work
+  RDA_NOTIFIERS: ${RDA_NOTIFIERS:-["log","email","webhook"]}
+  RDA_SMTP_HOST: ${RDA_SMTP_HOST:-mailhog}
+  RDA_SMTP_PORT: ${RDA_SMTP_PORT:-1025}
+  RDA_SMTP_FROM: ${RDA_SMTP_FROM:-rda@example.com}
+  RDA_LOG_LEVEL: ${RDA_LOG_LEVEL:-INFO}
+  # OpenLineage events of every run and stage (JSON lines on the shared work volume; see docs/lineage.md)
+  RDA_OPENLINEAGE_TRANSPORT: ${RDA_OPENLINEAGE_TRANSPORT:-file}
+  RDA_OPENLINEAGE_FILE: /work/openlineage/events.jsonl
+  RDA_OPENLINEAGE_URL: ${RDA_OPENLINEAGE_URL:-}
+  RDA_AIRFLOW_UI_URL: http://localhost:8080
+
+x-airflow-env: &airflow-env
+  <<: *rda-env
+  AIRFLOW__CORE__EXECUTOR: LocalExecutor
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@airflow-db:5432/airflow
+  AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+  AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+  AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+  AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session
+  AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_WEBSERVER_SECRET_KEY}
+  AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: "30"
+  RDA_BIN: /opt/rda/bin/rda
+
+x-airflow: &airflow
+  build: { context: ., dockerfile: infra/airflow/Dockerfile }
+  image: rda-airflow:local
+  environment: *airflow-env
+  volumes:
+    - rda-secrets:/secrets
+    - rda-work:/work
+  depends_on:
+    airflow-db: { condition: service_healthy }
+    postgres-app: { condition: service_healthy }
+    minio-init: { condition: service_completed_successfully }
+
+services:
+  # One-off: give the shared volumes to the non-root users that write them. Docker creates a named volume
+  # owned by root when it is first mounted somewhere the image has no such folder, and volumes created by
+  # an earlier version keep their old owner. MinIO runs as 10002; the engine (API, worker) and Airflow tasks
+  # share uid 50000 (gid 0). Every other service starts after this (minio depends on it; the rest on minio).
+  volume-init:
+    image: alpine:3.20
+    user: "0"
+    command: ["sh", "-c", "chown -R 10002:10002 /minio && chown -R 50000:0 /work /secrets && chmod -R g+rwX /work /secrets"]
+    volumes:
+      - minio-data:/minio
+      - rda-work:/work
+      - rda-secrets:/secrets
+    restart: "no"
+
+  postgres-app:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rda_app
+      POSTGRES_USER: rda
+      POSTGRES_PASSWORD: ${RDA_APP_DB_PASSWORD}
+    volumes: [pg-app:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rda -d rda_app"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  postgres-source:  # demo source (read-only role) and demo target (published / quarantine schemas)
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rda_demo
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${SOURCE_DB_SUPERUSER_PASSWORD}
+      RDA_SOURCE_READER_PASSWORD: ${RDA_SOURCE_READER_PASSWORD}
+      RDA_TARGET_WRITER_PASSWORD: ${RDA_TARGET_WRITER_PASSWORD}
+    volumes:
+      - pg-source:/var/lib/postgresql/data
+      - ./infra/postgres-source:/docker-entrypoint-initdb.d:ro
+    ports: ["127.0.0.1:${RDA_SOURCE_DB_HOST_PORT:-55433}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d rda_demo"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  minio:  # built from upstream source (infra/minio/Dockerfile); see docs/runbook.md to use a prebuilt image
+    build:
+      context: infra/minio
+      args:
+        MINIO_RELEASE: ${MINIO_RELEASE:-RELEASE.2025-04-22T22-12-26Z}
+        MC_RELEASE: ${MC_RELEASE:-RELEASE.2025-04-16T18-13-26Z}
+    image: rda-minio:local
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_KMS_SECRET_KEY: ${MINIO_KMS_SECRET_KEY}  # enables SSE-S3 (encryption at rest)
+    volumes: [minio-data:/data]
+    depends_on:
+      volume-init: { condition: service_completed_successfully }
+    ports: ["127.0.0.1:9001:9001"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  minio-init:
+    image: rda-minio:local
+    entrypoint: ["/bin/sh", "/init.sh"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes: ["./infra/minio/init.sh:/init.sh:ro"]
+    depends_on:
+      minio: { condition: service_healthy }
+    restart: "no"
+
+  clamav:
+    image: clamav/clamav:1.4
+    volumes: [clamav-db:/var/lib/clamav]
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 300s  # first start downloads the signature database
+
+  mailhog:  # local SMTP sink so email notifications can be seen at http://localhost:8025
+    image: mailhog/mailhog:v1.0.1
+    ports: ["127.0.0.1:8025:8025"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8025 >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  airflow-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: airflow
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+    volumes: [pg-airflow:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  airflow-init:
+    <<: *airflow
+    command:
+      - bash
+      - -c
+      - |
+        airflow db migrate &&
+        (airflow users create --username "$${RDA_AIRFLOW_USER}" --password "$${RDA_AIRFLOW_PASSWORD}" \
+          --firstname RDA --lastname Admin --role Admin --email admin@example.com || true) &&
+        airflow pools set rda_runs 2 "RDA: two runs at once overall"
+    depends_on:
+      airflow-db: { condition: service_healthy }
+    restart: "no"
+
+  airflow-webserver:
+    <<: *airflow
+    command: webserver
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      airflow-init: { condition: service_completed_successfully }
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+
+  airflow-scheduler:
+    <<: *airflow
+    command: scheduler
+    depends_on:
+      airflow-init: { condition: service_completed_successfully }
+      api: { condition: service_healthy }
+      clamav: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --hostname \"$${HOSTNAME}\""]
+      interval: 30s
+      timeout: 20s
+      retries: 10
+      start_period: 60s
+
+  api:
+    build: { context: ., dockerfile: Dockerfile }
+    image: rda-engine:local
+    command:
+      - sh
+      - -c
+      - alembic upgrade head && rda seed && uvicorn rda.api.main:app --host 0.0.0.0 --port 8000
+    environment:
+      <<: *rda-env
+      RDA_ADMIN_USER: ${RDA_ADMIN_USER}
+      RDA_ADMIN_PASSWORD: ${RDA_ADMIN_PASSWORD}
+    volumes:
+      - rda-secrets:/secrets
+      - rda-work:/work
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      postgres-app: { condition: service_healthy }
+      postgres-source: { condition: service_healthy }
+      minio-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  worker:  # same engine image: CLI jobs (run-file, purge, perf, synthetic data, demo seeding)
+    build: { context: ., dockerfile: Dockerfile }
+    image: rda-engine:local
+    command: ["sleep", "infinity"]
+    environment:
+      <<: *rda-env
+      RDA_API: http://api:8000
+      RDA_ADMIN_USER: ${RDA_ADMIN_USER}
+      RDA_ADMIN_PASSWORD: ${RDA_ADMIN_PASSWORD}
+      RDA_SOURCE_READER_PASSWORD: ${RDA_SOURCE_READER_PASSWORD}
+      RDA_DEMO_USERS_FILE: /data/demo_users.json
+    volumes:
+      - rda-secrets:/secrets
+      - rda-work:/work
+      - ./data:/data
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import rda, sqlalchemy; print('ok')"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  ui:  # Streamlit demo UI over the API: http://localhost:8501
+    build: { context: ., dockerfile: infra/ui/Dockerfile }
+    image: rda-ui:local
+    environment:
+      RDA_UI_API_URL: http://api:8000
+      RDA_UI_PUBLIC_API_URL: http://localhost:8000
+      RDA_UI_AIRFLOW_URL: http://localhost:8080
+      RDA_UI_MINIO_URL: http://localhost:9001
+      RDA_UI_OPENMETADATA_URL: ${RDA_UI_OPENMETADATA_URL:-}
+    ports: ["127.0.0.1:8501:8501"]
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pg-app:
+  pg-source:
+  pg-airflow:
+  minio-data:
+  clamav-db:
+  rda-secrets:
+  rda-work:

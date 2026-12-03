@@ -1,0 +1,137 @@
+# OpenMetadata overlay: the metadata catalog and lineage store for RDA.
+#   make up-metadata           (Windows: .\make.ps1 up-metadata)
+#   = docker compose -f docker-compose.yml -f docker-compose.openmetadata.yml up -d --build --wait
+#
+# Adapted from the official OpenMetadata 2.1.1 quickstart (docker/docker-compose-quickstart/
+# docker-compose-postgres.yml at tag 2.1.1-release, Apache-2.0): same images and settings, minus the
+# OpenMetadata ingestion container (RDA pushes its metadata and lineage itself, so OpenMetadata needs no
+# Airflow of its own), named volumes instead of bind mounts, ports bound to 127.0.0.1 only.
+# Images: OpenMetadata's official images on Docker Hub (openmetadata/server, openmetadata/postgresql) and the
+# official Elasticsearch image; the quickstart's registry is OM_IMAGE_PREFIX=docker.getcollate.io/openmetadata.
+# Needs about 3 GB more memory for Docker (OpenMetadata recommends 6 GB / 4 vCPUs for the whole Docker VM).
+#
+# UI: http://localhost:8585  login admin@open-metadata.org / admin (OpenMetadata's default: change it in the UI
+# and set OPENMETADATA_ADMIN_PASSWORD in .env before running `rda openmetadata bootstrap` again).
+
+x-om-env: &om-env
+  OPENMETADATA_CLUSTER_NAME: openmetadata
+  SERVER_PORT: "8585"
+  SERVER_ADMIN_PORT: "8586"
+  LOG_LEVEL: INFO
+  AUTHORIZER_CLASS_NAME: org.openmetadata.service.security.DefaultAuthorizer
+  AUTHORIZER_REQUEST_FILTER: org.openmetadata.service.security.JwtFilter
+  AUTHORIZER_ADMIN_PRINCIPALS: "[admin]"
+  AUTHORIZER_INGESTION_PRINCIPALS: "[ingestion-bot]"
+  AUTHORIZER_PRINCIPAL_DOMAIN: open-metadata.org
+  AUTHENTICATION_PROVIDER: basic
+  AUTHENTICATION_PUBLIC_KEYS: "[http://localhost:8585/api/v1/system/config/jwks]"
+  AUTHENTICATION_ENABLE_SELF_SIGNUP: "false"
+  SERVER_HOST_API_URL: http://openmetadata-server:8585/api
+  PIPELINE_SERVICE_CLIENT_ENABLED: "false"  # no OpenMetadata ingestion Airflow: RDA pushes metadata itself
+  DB_DRIVER_CLASS: org.postgresql.Driver
+  DB_SCHEME: postgresql
+  DB_PARAMS: allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=UTC
+  DB_USER: openmetadata_user
+  DB_USER_PASSWORD: openmetadata_password  # created by the openmetadata/postgresql image; not exposed
+  DB_HOST: om-postgresql
+  DB_PORT: "5432"
+  OM_DATABASE: openmetadata_db
+  ELASTICSEARCH_HOST: om-elasticsearch
+  ELASTICSEARCH_PORT: "9200"
+  ELASTICSEARCH_SCHEME: http
+  SEARCH_TYPE: elasticsearch
+  FERNET_KEY: ${OM_FERNET_KEY}
+  SECRET_MANAGER: db
+  OPENMETADATA_HEAP_OPTS: -Xmx1G -Xms1G
+  MASK_PASSWORDS_API: "true"
+  WEB_CONF_URI_PATH: /api
+
+x-rda-om: &rda-om
+  RDA_OPENMETADATA_ENABLED: "true"
+  RDA_OPENMETADATA_URL: http://openmetadata-server:8585
+  RDA_OPENMETADATA_UI_URL: http://localhost:8585
+  RDA_OPENMETADATA_JWT_FILE: /secrets/openmetadata.jwt
+
+services:
+  om-postgresql:
+    image: ${OM_IMAGE_PREFIX:-openmetadata}/postgresql:${OM_VERSION:-2.1.1}
+    command: "--work_mem=10MB"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${OM_POSTGRES_PASSWORD}
+    volumes: [om-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: psql -U postgres -tAc 'select 1' -d openmetadata_db
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  om-elasticsearch:
+    image: ${OM_ELASTICSEARCH_IMAGE:-elasticsearch:9.3.0}
+    environment:
+      - discovery.type=single-node
+      - ES_JAVA_OPTS=-Xms1024m -Xmx1024m
+      - xpack.security.enabled=false
+    volumes: [om-es:/usr/share/elasticsearch/data]
+    healthcheck:
+      test: "curl -s http://localhost:9200/_cluster/health?pretty | grep status | grep -qE 'green|yellow' || exit 1"
+      interval: 15s
+      timeout: 10s
+      retries: 20
+
+  om-migrate:
+    image: ${OM_IMAGE_PREFIX:-openmetadata}/server:${OM_VERSION:-2.1.1}
+    command: "./bootstrap/openmetadata-ops.sh migrate"
+    environment: *om-env
+    depends_on:
+      om-postgresql: { condition: service_healthy }
+      om-elasticsearch: { condition: service_healthy }
+    restart: "no"
+
+  openmetadata-server:
+    image: ${OM_IMAGE_PREFIX:-openmetadata}/server:${OM_VERSION:-2.1.1}
+    environment: *om-env
+    ports: ["127.0.0.1:8585:8585"]
+    depends_on:
+      om-migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8586/healthcheck"]
+      interval: 15s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+
+  # Fetch the ingestion-bot token into the shared secrets volume and configure OpenMetadata's OpenLineage API
+  # (namespace -> service mapping, pipeline service). Re-run any time: `rda openmetadata bootstrap`.
+  om-bootstrap:
+    image: rda-engine:local
+    command: ["rda", "openmetadata", "bootstrap"]
+    environment:
+      <<: *rda-om
+      RDA_TARGET_DB_URL: postgresql+psycopg://rda_writer:${RDA_TARGET_WRITER_PASSWORD}@postgres-source:5432/rda_demo
+      OPENMETADATA_ADMIN_EMAIL: ${OPENMETADATA_ADMIN_EMAIL:-admin@open-metadata.org}
+      OPENMETADATA_ADMIN_PASSWORD: ${OPENMETADATA_ADMIN_PASSWORD:-admin}
+    volumes: [rda-secrets:/secrets]
+    depends_on:
+      openmetadata-server: { condition: service_healthy }
+      volume-init: { condition: service_completed_successfully }
+    restart: "no"
+
+  # RDA services: enable the OpenMetadata sync (lineage hooks run wherever stages run: API, worker, Airflow)
+  api:
+    environment: *rda-om
+    depends_on:
+      om-bootstrap: { condition: service_completed_successfully }
+  worker:
+    environment: *rda-om
+  airflow-scheduler:
+    environment: *rda-om
+  airflow-webserver:
+    environment: *rda-om
+  ui:
+    environment:
+      RDA_UI_OPENMETADATA_URL: http://localhost:8585
+
+volumes:
+  om-db:
+  om-es:
